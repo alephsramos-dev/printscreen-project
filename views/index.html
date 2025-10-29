@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Printscreen - Desktop + Mobile</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 900px;
+            margin: 28px auto;
+            padding: 0 20px;
+        }
+
+        .row {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+        }
+
+        input[type=text] {
+            flex: 1;
+            padding: 10px;
+            font-size: 16px;
+        }
+
+        button {
+            padding: 10px 14px;
+            font-size: 15px;
+            cursor: pointer
+        }
+
+        .hint {
+            color: #666;
+            font-size: 13px;
+            margin-top: 6px
+        }
+
+        .card {
+            border: 1px solid #e5e7eb;
+            padding: 12px;
+            border-radius: 8px;
+            background: #fff;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+        }
+
+        .preview-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 12px;
+        }
+
+        @media(min-width:900px) {
+            .preview-grid {
+                grid-template-columns: 1fr 1fr;
+            }
+        }
+
+        .preview-card img {
+            width: 100%;
+            height: auto;
+            border-radius: 6px;
+            display: block
+        }
+
+        .btn {
+            display: inline-block;
+            padding: 8px 10px;
+            background: #0366d6;
+            color: #fff;
+            border-radius: 6px;
+            text-decoration: none
+        }
+
+        .small {
+            font-size: 13px;
+            color: #444
+        }
+
+        .meta {
+            color: #666;
+            font-size: 12px
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Printscreen - Desktop + Mobile</h1>
+    <p>Insira a URL do site (ex: https://example.com) e clique em "Gerar screenshots". Você receberá um arquivo ZIP com
+        <strong>desktop.png</strong> e <strong>mobile.png</strong> em máxima qualidade.
+    </p>
+
+    <form id="form">
+        <input type="text" name="url" id="url" placeholder="Cole a URL aqui" required />
+        <div class="hint">Se não incluir http/https, será adicionado http:// automaticamente.</div>
+        <button type="submit">Gerar previews</button>
+    </form>
+
+    <div id="loading" style="display:none; margin-top:16px" class="card">
+        <div class="row">
+            <div>Gerando prints… <span id="dots">.</span></div>
+            <div id="timer" class="small" style="margin-left:8px">00:00</div>
+        </div>
+    </div>
+
+    <div id="previews" style="margin-top:20px"></div>
+
+    <script>
+        const form = document.getElementById('form');
+        const loading = document.getElementById('loading');
+        const dots = document.getElementById('dots');
+        const previews = document.getElementById('previews');
+
+        let dotTimer, elapsedTimer, startTs;
+        function formatElapsed(ms) {
+            const s = Math.floor(ms / 1000);
+            const mm = String(Math.floor(s / 60)).padStart(2, '0');
+            const ss = String(s % 60).padStart(2, '0');
+            return `${mm}:${ss}`;
+        }
+        function startLoading() {
+            loading.style.display = 'block';
+            let i = 0;
+            startTs = Date.now();
+            dotTimer = setInterval(() => { dots.textContent = '.'.repeat((i % 3) + 1); i++; }, 400);
+            elapsedTimer = setInterval(() => { document.getElementById('timer').textContent = formatElapsed(Date.now() - startTs); }, 250);
+        }
+        function stopLoading() { loading.style.display = 'none'; clearInterval(dotTimer); clearInterval(elapsedTimer); document.getElementById('timer').textContent = formatElapsed(Date.now() - startTs); }
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            previews.innerHTML = '';
+            const url = document.getElementById('url').value.trim();
+            if (!url) return;
+            startLoading();
+
+            try {
+                const resp = await fetch('/generate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url })
+                });
+
+                if (!resp.ok) {
+                    const txt = await resp.text();
+                    stopLoading();
+                    previews.innerHTML = `<div style="color:red">Erro: ${txt}</div>`;
+                    return;
+                }
+
+                const data = await resp.json();
+                stopLoading();
+
+                // Show previews with download buttons in a nicer grid
+                const grid = document.createElement('div');
+                grid.className = 'preview-grid';
+
+                for (const item of data.screenshots) {
+                    const wrapper = document.createElement('div');
+                    wrapper.className = 'preview-card card';
+                    wrapper.innerHTML = `
+              <div style="font-weight:600">${item.name}</div>
+              <div class="meta">Duração: ${item.durationMs} ms</div>
+              <div style="height:8px"></div>
+              <img src="data:image/png;base64,${item.data}" />
+            `;
+
+                    const btnRow = document.createElement('div');
+                    btnRow.style.marginTop = '8px';
+
+                    const dl = document.createElement('a');
+                    dl.href = `data:image/png;base64,${item.data}`;
+                    dl.download = item.name;
+                    dl.textContent = 'Download imagem';
+                    dl.className = 'btn';
+
+                    btnRow.appendChild(dl);
+                    wrapper.appendChild(btnRow);
+                    grid.appendChild(wrapper);
+                }
+
+                // Add ZIP download button
+                const zipWrap = document.createElement('div');
+                zipWrap.style.marginTop = '12px';
+                const zipBtn = document.createElement('button');
+                zipBtn.textContent = 'Baixar ZIP com todos os prints';
+                zipBtn.className = 'btn';
+                zipBtn.style.marginTop = '6px';
+                zipBtn.onclick = async () => {
+                    zipBtn.disabled = true; zipBtn.textContent = 'Gerando ZIP...';
+                    try {
+                        const r = await fetch('/download', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+                        if (!r.ok) { const t = await r.text(); alert('Erro: ' + t); zipBtn.disabled = false; zipBtn.textContent = 'Baixar ZIP com todos os prints'; return; }
+                        const blob = await r.blob();
+                        const urlBlob = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = urlBlob;
+                        a.download = `screenshots-${Date.now()}.zip`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        URL.revokeObjectURL(urlBlob);
+                    } catch (err) { alert('Erro ao baixar ZIP'); console.error(err); }
+                    finally { zipBtn.disabled = false; zipBtn.textContent = 'Baixar ZIP com todos os prints'; }
+                };
+
+                zipWrap.appendChild(zipBtn);
+                previews.appendChild(grid);
+                previews.appendChild(zipWrap);
+
+            } catch (err) {
+                stopLoading();
+                previews.innerHTML = `<div style="color:red">Erro interno: ${err.message}</div>`;
+            }
+        });
+    </script>
+</body>
+
+</html>
